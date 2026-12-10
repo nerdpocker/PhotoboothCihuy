@@ -121,7 +121,8 @@ background:repeating-linear-gradient(90deg,var(--red) 0 14px,var(--red2) 14px 22
 
 <script>
 /* ====== EDIT BAGIAN INI ======
-   Taruh foto di folder yang sama dengan file ini (foto1.jpg ... foto3.jpg).
+   Taruh foto di folder yang sama dengan index.html di GitHub (foto1 ... foto3).
+   Ekstensi dicari otomatis: .jpg .jpeg .png .webp (huruf kecil / BESAR). Tulis nama TANPA ekstensi juga boleh.
    type: 'wipe' (gosok layar) | 'spotlight' (cari hati tersembunyi) | 'hearts' (tangkap hati)
    Jumlah foto boleh diubah, strip menyesuaikan. */
 const CONFIG = {
@@ -130,9 +131,9 @@ const CONFIG = {
   sign: { text: 'Your bestfriend,', name: '@Gaanggers', url: 'https://claude.ai/artifact/Mja6FEWjaLNzDq9QX7r7pk' },
   titles: { all: 'Partner in Crime', half: 'Duo Menggemaskan', low: 'Masih Malu-malu' },
   photos: [
-    { src: 'foto1.jpg', caption: 'Caption kenangan 1', type: 'wipe' },
-    { src: 'foto2.jpg', caption: 'Caption kenangan 2', type: 'spotlight' },
-    { src: 'foto3.jpg', caption: 'Caption kenangan 3', type: 'hearts' }
+    { src: 'foto1', caption: 'Caption kenangan 1', type: 'wipe' },
+    { src: 'foto2', caption: 'Caption kenangan 2', type: 'spotlight' },
+    { src: 'foto3', caption: 'Caption kenangan 3', type: 'hearts' }
   ]
 };
 /* ============================= */
@@ -168,14 +169,19 @@ function load(p, i) {
       const r = Math.max(600 / img.width, 450 / img.height), w = img.width * r, h = img.height * r;
       x.drawImage(img, (600 - w) / 2, (450 - h) / 2, w, h); ok(c);
     };
-    img.onerror = () => {
+    const fallback = () => {
       const g = x.createLinearGradient(0, 0, 600, 450), hue = [20, 170, 45, 340][i % 4];
       g.addColorStop(0, `hsl(${hue},55%,62%)`); g.addColorStop(1, `hsl(${hue + 40},55%,38%)`);
       x.fillStyle = g; x.fillRect(0, 0, 600, 450);
       x.fillStyle = '#fff'; x.textAlign = 'center'; x.font = '34px "Special Elite",monospace';
       x.fillText('Taruh ' + p.src, 300, 235); ok(c);
     };
-    img.src = p.src;
+    const m = p.src.match(/^(.*?)(\.[a-z0-9]+)?$/i), base = m[1];
+    const exts = ['.jpg', '.jpeg', '.png', '.webp', '.JPG', '.JPEG', '.PNG', '.WEBP'];
+    const tries = (m[2] ? [p.src] : []).concat(exts.map(e => base + e));
+    let k = 0;
+    img.onerror = () => { if (++k < tries.length) img.src = tries[k]; else fallback(); };
+    img.src = tries[0];
   });
 }
 
