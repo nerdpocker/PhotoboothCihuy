@@ -74,6 +74,7 @@ background:repeating-linear-gradient(90deg,var(--red) 0 14px,var(--red2) 14px 22
 .sw[aria-pressed=true]{outline:3px solid var(--mustard);outline-offset:2px}
 .chip{background:transparent;color:var(--paper);border:2px solid var(--paper);padding:6px 12px;border-radius:20px}
 .chip[aria-pressed=true]{background:var(--paper);color:var(--ink)}
+.pick{width:48px;height:48px;padding:2px;background:var(--paper);border-radius:10px}.pick canvas{width:100%;height:100%;display:block}
 #secret{display:none;background:var(--paper);color:var(--ink);padding:16px;margin-top:14px;border-radius:3px;transform:rotate(-1deg);text-align:center}
 #secret.on{display:block}
 #secret p+p{margin-top:12px;text-align:right}
@@ -107,6 +108,7 @@ background:repeating-linear-gradient(90deg,var(--red) 0 14px,var(--red2) 14px 22
   <p class="sub" id="rsub"></p>
   <div class="slot"></div>
   <div class="out"><canvas id="strip"></canvas></div>
+  <p class="sub">Tap stiker untuk menambah, lalu geser di strip.</p>
   <div class="tools" id="frames" aria-label="Warna frame"></div>
   <div class="tools" id="stickers" aria-label="Stiker"></div>
   <button class="go" id="dl">Unduh strip (PNG)</button>
@@ -140,24 +142,103 @@ const CONFIG = {
 
 const $ = s => document.querySelector(s);
 const N = CONFIG.photos.length;
-let imgs = [], round = 0, stars = 0, res = [], frame = 0, stick = new Set(), seed = 1;
+let imgs = [], round = 0, stars = 0, res = [], frame = 0, placed = [], sel = null;
 const FRAMES = [
   { bg: '#141414', fg: '#f3ead7' }, { bg: '#a4202b', fg: '#fff4dc' },
   { bg: '#f3ead7', fg: '#141414' }, { bg: '#0f4c4a', fg: '#e8b13a' }
 ];
-const STICKERS = {
-  hati: { label: '❤️ Hati', e: ['❤️', '💕', '💖', '💗'] },
-  bintang: { label: '⭐ Bintang', e: ['⭐', '✨', '🌟', '💫'] },
-  bunga: { label: '🌸 Bunga', e: ['🌸', '🌼', '🌷', '🌻'] },
-  bestie: { label: '😎 Bestie', e: ['🫶', '✌️', '😎', '🤪'] },
-  lucu: { label: '🧸 Lucu', e: ['🧸', '🎀', '🍒', '🐥'] },
-  pesta: { label: '🎉 Pesta', e: ['🎉', '🎈', '🥳', '🍰'] }
-};
 function rnd(a) { return () => { a |= 0; a = a + 0x6D2B79F5 | 0; let t = Math.imul(a ^ a >>> 15, 1 | a); t = t + Math.imul(t ^ t >>> 7, 61 | t) ^ t; return ((t ^ t >>> 14) >>> 0) / 4294967296; }; }
+
+/* ---- stiker imut ---- */
+const INK = '#4a2c35', TAU = Math.PI * 2;
+const path = d => new Path2D(d);
+const circle = (cx, cy, r) => { const p = new Path2D(); p.arc(cx, cy, r, 0, TAU); return p; };
+const oval = (cx, cy, rx, ry, a = 0) => { const p = new Path2D(); p.ellipse(cx, cy, rx, ry, a, 0, TAU); return p; };
+const HEART = 'M0 38C-60 2-48-42-22-38C-10-36-2-28 0-20C2-28 10-36 22-38C48-42 60 2 0 38Z';
+const star = () => {
+  const p = new Path2D();
+  for (let i = 0; i < 10; i++) {
+    const a = -Math.PI / 2 + i * Math.PI / 5, r = i % 2 ? 25 : 46;
+    p.lineTo(Math.cos(a) * r, Math.sin(a) * r);
+  }
+  p.closePath(); return p;
+};
+
+// Tiap bentuk: daftar [path, warna], lalu posisi wajah [x, y]
+const SHAPES = {
+  heart: c => [[[path(HEART), c]], [0, -4]],
+  star: c => [[[star(), c]], [0, 4]],
+  flower: c => [[...[0, 1, 2, 3, 4].map(i => {
+    const a = -Math.PI / 2 + i * TAU / 5;
+    return [circle(Math.cos(a) * 25, Math.sin(a) * 25, 19), c];
+  }), [circle(0, 0, 22), '#ffe27a']], [0, 0]],
+  bear: c => [[[circle(-28, -26, 16), c], [circle(28, -26, 16), c], [circle(0, 4, 38), c], [oval(0, 18, 17, 13), '#fff1dc']], [0, 4]],
+  bunny: c => [[[oval(-17, -28, 11, 27, -.18), c], [oval(17, -28, 11, 27, .18), c], [circle(0, 12, 32), c]], [0, 12]],
+  cat: c => [[[path('M-36-8L-34-44L-8-26Z'), c], [path('M36-8L34-44L8-26Z'), c], [oval(0, 6, 40, 34), c]], [0, 6]],
+  chick: c => [[[oval(0, -36, 6, 11, .4), c], [circle(0, 4, 37), c], [path('M-7 14L7 14L0 23Z'), '#ff9b42']], [0, 3]],
+  cloud: c => [[[circle(-24, 8, 22), c], [circle(2, -8, 29), c], [circle(27, 9, 21), c], [oval(0, 17, 40, 17), c]], [1, 6]],
+  bow: c => [[[path('M0 0C-20-34-50-30-44 0C-50 30-20 34 0 0Z'), c], [path('M0 0C20-34 50-30 44 0C50 30 20 34 0 0Z'), c], [circle(0, 0, 13), c]], null],
+  cherry: c => [[[path('M-20 8Q-8-28 12-40Q14-14 22 10L17 11Q9-12 8-28Q-6-14-15 9Z'), '#5b9b55'], [circle(-19, 21, 20), c], [circle(22, 23, 20), c]], null],
+  cupcake: c => [[[path('M-30 4L30 4L22 40L-22 40Z'), '#f2b56b'], [path('M-38 8C-42-14-24-18-20-20C-18-42 18-42 20-20C32-20 42-8 38 8Z'), c], [circle(0, -36, 8), '#e8455d']], [0, -7]],
+  balloon: c => [[[path('M-2 25Q10 34-3 47L1 48Q15 34 2 25Z'), INK], [path('M0 22L-7 31L7 31Z'), c], [oval(0, -10, 31, 35), c]], [0, -9]]
+};
+
+const STICKERS = {
+  hati: { label: 'Hati', items: [['heart', '#ff8fb1'], ['heart', '#ff5d73'], ['heart', '#c9a7ff']] },
+  bintang: { label: 'Bintang', items: [['star', '#ffd84d'], ['star', '#ffb38a'], ['cloud', '#cfeaff']] },
+  bunga: { label: 'Bunga', items: [['flower', '#ff9ec4'], ['flower', '#ffffff'], ['flower', '#b9a4ff']] },
+  bestie: { label: 'Bestie', items: [['cat', '#ffc27a'], ['bunny', '#ffffff'], ['cat', '#c8ced8']] },
+  lucu: { label: 'Lucu', items: [['bear', '#d9a273'], ['bow', '#ff7aa8'], ['chick', '#ffe45c'], ['cherry', '#f0455f']] },
+  pesta: { label: 'Pesta', items: [['balloon', '#8fd3ff'], ['cupcake', '#ffa6c9'], ['balloon', '#ff8a7a']] }
+};
+
+function sticker(x, [shape, color], size) {
+  const [parts, face] = SHAPES[shape](color);
+  x.save(); x.scale(size / 100, size / 100); x.lineJoin = x.lineCap = 'round';
+  // tepi putih seperti stiker potong, dengan bayangan tipis
+  x.shadowColor = '#0005'; x.shadowBlur = 5; x.shadowOffsetY = 2;
+  x.strokeStyle = x.fillStyle = '#fff'; x.lineWidth = 15;
+  parts.forEach(([p]) => { x.stroke(p); x.fill(p); });
+  x.shadowColor = 'transparent'; x.strokeStyle = INK; x.lineWidth = 6;
+  parts.forEach(([p]) => x.stroke(p));
+  parts.forEach(([p, c]) => { x.fillStyle = c; x.fill(p); });
+  if (face) {
+    x.translate(face[0], face[1]);
+    for (const s of [-1, 1]) {
+      x.fillStyle = INK; x.fill(circle(s * 11, 0, 4.5));
+      x.fillStyle = '#fff'; x.fill(circle(s * 11 + 1.5, -1.5, 1.6));
+      x.fillStyle = 'rgba(255,90,120,.45)'; x.fill(oval(s * 19, 8, 6, 3.5));
+    }
+    if (shape !== 'chick') { x.lineWidth = 2.6; x.stroke(path('M-5 6Q-2.5 11 0 6Q2.5 11 5 6')); }
+  }
+  x.restore();
+}
 
 function show(id) { document.querySelectorAll('.scene').forEach(s => s.classList.toggle('on', s.id === id)); window.scrollTo(0, 0); }
 function hint(t) { $('#hint').textContent = t; }
-function flash() { const f = $('#flash'); f.classList.remove('f'); void f.offsetWidth; f.classList.add('f'); }
+/* ---- bunyi jepretan, dibuat langsung tanpa file audio ---- */
+let audio = null;
+function unlockAudio() {
+  const AC = window.AudioContext || window.webkitAudioContext; if (!AC) return;
+  audio = audio || new AC(); audio.resume();
+}
+function shutter() {
+  if (!audio) return;
+  const t0 = audio.currentTime + .02;
+  // derau pendek yang disaring = klik mekanik
+  const click = (delay, dur, freq, vol) => {
+    const len = Math.floor(audio.sampleRate * dur), buf = audio.createBuffer(1, len, audio.sampleRate), d = buf.getChannelData(0);
+    for (let i = 0; i < len; i++) d[i] = (Math.random() * 2 - 1) * Math.pow(1 - i / len, 4);
+    const src = audio.createBufferSource(), filter = audio.createBiquadFilter(), gain = audio.createGain();
+    src.buffer = buf; filter.type = 'bandpass'; filter.frequency.value = freq; filter.Q.value = 1.2; gain.gain.value = vol;
+    src.connect(filter).connect(gain).connect(audio.destination); src.start(t0 + delay);
+  };
+  click(0, .045, 3800, 2.4);    // "ce"
+  click(.13, .07, 1800, 2.8);   // "krek"
+  click(.15, .09, 700, 2);
+  click(.19, .04, 3000, 1.2);
+}
+function flash() { shutter(); const f = $('#flash'); f.classList.remove('f'); void f.offsetWidth; f.classList.add('f'); }
 function shake(el) { el.classList.remove('shake'); void el.offsetWidth; el.classList.add('shake'); }
 
 /* ---- load photos into 600x450 canvases (placeholder if file missing) ---- */
@@ -297,16 +378,12 @@ function drawStrip() {
     const y = pad + i * (ph + gap);
     x.drawImage(im, pad, y, pw, ph);
     x.strokeStyle = F.fg; x.globalAlpha = .35; x.lineWidth = 2; x.strokeRect(pad, y, pw, ph); x.globalAlpha = 1;
-    [...stick].forEach((k, si) => {
-      const r = rnd(seed * 997 + i * 31 + si * 7 + 1);
-      STICKERS[k].e.filter((_, j) => (j + i) % 2 === 0).forEach(em => {
-        const side = Math.floor(r() * 4), t = r(), sz = 24 + r() * 10;
-        const px = side === 2 ? pad + 4 + r() * 16 : side === 3 ? pad + pw - 4 - r() * 16 : pad + t * pw;
-        const py = side === 0 ? y + 4 + r() * 18 : side === 1 ? y + ph - 4 - r() * 18 : y + t * ph;
-        x.save(); x.translate(px, py); x.rotate((r() - .5) * .8);
-        x.font = sz + 'px serif'; x.textAlign = 'center'; x.textBaseline = 'middle'; x.fillText(em, 0, 0); x.restore();
-      });
-    });
+  });
+  placed.forEach(p => {
+    x.save(); x.translate(p.x, p.y);
+    sticker(x, p.item, p.size);
+    if (p === sel) { x.setLineDash([6, 5]); x.lineWidth = 3; x.strokeStyle = '#e8b13a'; x.strokeRect(-p.size * .6, -p.size * .6, p.size * 1.2, p.size * 1.2); }
+    x.restore();
   });
   const title = stars === N ? CONFIG.titles.all : stars >= N / 2 ? CONFIG.titles.half : CONFIG.titles.low;
   const date = new Date().toLocaleDateString('id-ID', { day: 'numeric', month: 'long', year: 'numeric' });
@@ -326,7 +403,7 @@ function finish() {
   const a = document.createElement('a'); a.href = CONFIG.sign.url; a.textContent = CONFIG.sign.name; a.target = '_blank'; a.rel = 'noopener';
   sg.append(a); sc.append(m, sg);
   $('#sec').style.display = stars === N ? 'block' : 'none'; $('#note').textContent = '';
-  frame = 0; stick = new Set(['bintang']); seed = 1; tools(); drawStrip();
+  frame = 0; placed = []; sel = null; tools(); drawStrip();
   const s = $('#strip'); s.classList.remove('eject'); void s.offsetWidth; s.classList.add('eject');
 }
 
@@ -337,16 +414,49 @@ function tools() {
     b.setAttribute('aria-label', 'Frame ' + (i + 1)); b.setAttribute('aria-pressed', i === frame);
     b.onclick = () => { frame = i; tools(); drawStrip(); }; $('#frames').appendChild(b);
   });
-  Object.entries(STICKERS).forEach(([k, v]) => {
-    const b = document.createElement('button'); b.className = 'chip'; b.textContent = v.label; b.setAttribute('aria-pressed', stick.has(k));
-    b.onclick = () => { stick.has(k) ? stick.delete(k) : stick.add(k); tools(); drawStrip(); }; $('#stickers').appendChild(b);
+  Object.values(STICKERS).flatMap(v => v.items.map(item => [v.label, item])).forEach(([label, item]) => {
+    const b = document.createElement('button'); b.className = 'pick'; b.setAttribute('aria-label', 'Tambah stiker ' + label);
+    const icon = document.createElement('canvas'); icon.width = icon.height = 80;
+    const x = icon.getContext('2d'); x.translate(40, 40); sticker(x, item, 66); b.append(icon);
+    b.onclick = () => addSticker(item); $('#stickers').appendChild(b);
   });
-  const sh = document.createElement('button'); sh.className = 'chip'; sh.textContent = '🔀 Acak posisi';
-  sh.onclick = () => { seed++; drawStrip(); }; $('#stickers').appendChild(sh);
+  [['Besarkan', () => sel && (sel.size = Math.min(160, sel.size * 1.2))],
+   ['Kecilkan', () => sel && (sel.size = Math.max(30, sel.size / 1.2))],
+   ['Hapus', () => { placed = placed.filter(p => p !== sel); sel = null; }],
+   ['Hapus semua', () => { placed = []; sel = null; }]
+  ].forEach(([label, act]) => {
+    const b = document.createElement('button'); b.className = 'chip'; b.textContent = label;
+    b.onclick = () => { act(); drawStrip(); }; $('#stickers').appendChild(b);
+  });
 }
+
+/* ---- taruh dan geser stiker ---- */
+function addSticker(item) {
+  const i = placed.length % N, right = Math.floor(placed.length / N) % 2 === 0;
+  sel = { item, size: 70, x: right ? 405 : 75, y: 75 + i * 333 };
+  placed.push(sel); drawStrip();
+}
+const strip = $('#strip');
+const at = e => { const r = strip.getBoundingClientRect(), k = strip.width / r.width; return { x: (e.clientX - r.left) * k, y: (e.clientY - r.top) * k }; };
+const hit = q => [...placed].reverse().find(p => Math.abs(p.x - q.x) < p.size * .6 && Math.abs(p.y - q.y) < p.size * .6);
+let drag = null;
+// halaman tetap bisa digulir, kecuali saat jari menyentuh stiker
+strip.addEventListener('touchstart', e => { if (hit(at(e.touches[0]))) e.preventDefault(); }, { passive: false });
+strip.onpointerdown = e => {
+  const q = at(e); sel = hit(q) || null;
+  if (sel) { drag = { dx: sel.x - q.x, dy: sel.y - q.y }; placed = placed.filter(p => p !== sel).concat(sel); strip.setPointerCapture(e.pointerId); }
+  drawStrip();
+};
+strip.onpointermove = e => {
+  if (!drag || !sel) return; const q = at(e);
+  sel.x = Math.max(0, Math.min(strip.width, q.x + drag.dx)); sel.y = Math.max(0, Math.min(strip.height, q.y + drag.dy));
+  drawStrip();
+};
+strip.onpointerup = strip.onpointercancel = () => drag = null;
 
 $('#dl').onclick = () => {
   const fail = () => $('#note').textContent = 'Unduh diblokir browser karena foto dibuka dari file lokal. Buka lewat hosting atau Live Server, atau cukup screenshot strip.';
+  sel = null; drawStrip();
   try {
     $('#strip').toBlob(b => {
       if (!b) return fail();
@@ -358,6 +468,7 @@ $('#sec').onclick = () => $('#secret').classList.add('on');
 $('#again').onclick = start;
 
 $('#enter').onclick = async () => {
+  unlockAudio();
   $('#intro .booth').classList.add('open');
   const loaded = Promise.all(CONFIG.photos.map(load));
   const [l] = await Promise.all([loaded, new Promise(r => setTimeout(r, 1000))]);
